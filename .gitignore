@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+firmware/
+backup/
+*.log
+.env
+*.uf2

@@ -1,0 +1,18 @@
+{
+  "_note": "Edit and save: the daemon reloads this file automatically (no restart).",
+  "macros": {
+    "4":  {"label": "Copy",  "action": "terminal.copy",  "color": [0, 110, 110]},
+    "5":  {"label": "Paste", "action": "terminal.paste", "color": [0, 110, 110]},
+    "6":  {"label": "Save",  "keys": "ctrl+s",           "color": [0, 110, 110]},
+    "7":  {"label": "Undo",  "keys": "ctrl+z",           "color": [0, 110, 110]},
+    "8":  {"label": "Clear", "keys": "ctrl+l",           "color": [0, 110, 110]},
+    "9":  {"label": "Enter", "keys": "enter",            "color": [0, 110, 110]},
+    "10": {"label": "Esc",   "keys": "esc",              "color": [0, 110, 110]},
+    "11": {"label": "Tab",   "keys": "tab",              "color": [0, 110, 110]}
+  },
+  "smart_home": {
+    "12": {"label": "Lights", "cmd": "~/pico/host/ha.sh light.toggle light.living_room", "color": [150, 90, 0]},
+    "13": {"label": "Scene",  "cmd": "~/pico/host/ha.sh scene.turn_on scene.movie_night", "color": [150, 90, 0]},
+    "14": {"label": "Media",  "cmd": "~/pico/host/ha.sh media_player.media_play_pause media_player.living_room", "color": [150, 90, 0]}
+  }
+}

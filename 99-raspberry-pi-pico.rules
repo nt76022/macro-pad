@@ -1,0 +1,14 @@
+# Raspberry Pi Pico / Pico W / Pico 2 (RP2040 + RP2350, USB vendor 2e8a)
+# Lets your normal user talk to the Pico serial console and BOOTSEL drive.
+
+# Serial console (CDC-ACM) and BOOTSEL mass storage: accessible to the desktop user.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="dialout", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="dialout", TAG+="uaccess"
+
+# Keep ModemManager from grabbing/probing the Pico's serial port.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+
+# Keep brltty (braille daemon) away from Pico serial ports.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ENV{BRLTTY_BRAILLE_DRIVER}="none"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ENV{BRLTTY_BRAILLE_DRIVER}="none"

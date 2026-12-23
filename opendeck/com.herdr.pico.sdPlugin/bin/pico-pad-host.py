@@ -4,16 +4,25 @@
 Registers a 4x4 device ("hp-pico") with OpenDeck and owns the Pico serial
 port directly; no helper daemon is involved:
 
-  OpenDeck setImage      -> average image colour -> Pico LED (L command)
+  OpenDeck setImage      -> LED colour (action palette / background / image)
   OpenDeck setBrightness -> Pico brightness (B command)
   Pico key press/release -> OpenDeck keyDown / keyUp
   Heartbeat              -> H command every second (keeps Pico in host mode)
 
 OpenDeck launches bin/pico-pad-plugin inside its Flatpak sandbox; that wrapper
 re-execs this file on the host with /usr/bin/python3 (PIL + pyserial).
+
+LED colours:
+  - If the action state has a non-black background colour in OpenDeck, that
+    colour is used (so you can colour-code keys in OpenDeck's UI).
+  - Otherwise a saturated colour from the rendered key image is used.
+  - Otherwise each action gets a stable colour (curated for common actions,
+    hashed hue for the rest), so monochrome icons are still distinguishable.
 """
 
 import base64
+import colorsys
+import hashlib
 import io
 import json
 import os
@@ -148,7 +157,7 @@ class WS:
 
 
 # --------------------------------------------------------------------------
-# OpenDeck key images -> LED colours
+# OpenDeck key images + action profiles -> LED colours
 # --------------------------------------------------------------------------
 def average_image_color(data_url):
     """Decode an OpenDeck key image (data URL) to an RGB LED colour."""
@@ -159,11 +168,11 @@ def average_image_color(data_url):
         raw = base64.b64decode(data_url.split(",", 1)[1])
         im = Image.open(io.BytesIO(raw)).convert("RGB")
         im.thumbnail((24, 24))
-        pixels = list(im.getdata())
-        lit = [p for p in pixels if max(p) > 30]
-        use = lit or pixels
-        if not use:
+        pixels = [p for p in im.getdata() if max(p) > 25]
+        if not pixels:
             return (0, 0, 0)
+        vivid = [p for p in pixels if max(p) - min(p) >= 40]
+        use = vivid if len(vivid) >= max(8, len(pixels) // 20) else pixels
         n = len(use)
         return (
             sum(p[0] for p in use) // n,
@@ -172,6 +181,179 @@ def average_image_color(data_url):
         )
     except Exception as e:
         log("image decode failed: %s" % e)
+        return (0, 0, 0)
+
+
+def is_saturated(rgb):
+    return max(rgb) >= 50 and (max(rgb) - min(rgb)) >= 40
+
+
+def brighten(rgb):
+    top = max(rgb)
+    if top <= 0:
+        return (0, 0, 0)
+    f = 255.0 / top
+    return tuple(min(255, int(c * f)) for c in rgb)
+
+
+def parse_hex_color(value):
+    try:
+        s = str(value).strip()
+        if s.startswith("#"):
+            s = s[1:]
+        if len(s) < 6:
+            return None
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except Exception:
+        return None
+
+
+def hsv_color(h, s=0.85, v=1.0):
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
+    return (int(r * 255), int(g * 255), int(b * 255))
+
+
+def stable_color(seed):
+    h = int(hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()[:8], 16)
+    return hsv_color((h % 360) / 360.0, 0.85, 1.0)
+
+
+ACTION_COLORS = [
+    (("switchprofile", "switch profile", "switch_profile"), (170, 0, 255)),
+    (("toggleaction", "toggle action"), (255, 140, 0)),
+    (("multiaction", "multi action"), (255, 215, 0)),
+    (("devicebrightness", "device brightness", "brightness"), (255, 230, 180)),
+    (("inputsimulation", "simulate input", "input simulation"), (0, 200, 180)),
+    (("runcommand", "run command"), (0, 200, 80)),
+    (("openurl", "open url"), (0, 120, 255)),
+    (("homeassistant",), (255, 170, 0)),
+    (("opencodeusage",), (255, 90, 190)),
+    (("herdr",), (0, 180, 255)),
+]
+
+
+def action_color(info):
+    ident = " ".join(filter(None, [
+        info.get("uuid"), info.get("name"), info.get("plugin"),
+        info.get("child_uuid"), info.get("child_name"), info.get("child_plugin"),
+    ])).lower()
+    for needles, color in ACTION_COLORS:
+        if any(n in ident for n in needles):
+            return color
+    seed = (info.get("child_uuid") or info.get("uuid") or
+            info.get("child_name") or info.get("name") or "action")
+    seed += "|" + (info.get("child_plugin") or info.get("plugin") or "")
+    return stable_color(seed)
+
+
+def find_profiles_dir():
+    env = os.environ.get("PICO_PAD_PROFILES")
+    candidates = []
+    if env:
+        candidates.append(env)
+    candidates += [
+        os.path.expanduser("~/.var/app/me.amankhanna.opendeck/config/opendeck/profiles"),
+        os.path.expanduser("~/.config/opendeck/profiles"),
+    ]
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        candidates.append(os.path.join(xdg, "opendeck", "profiles"))
+    for c in candidates:
+        if os.path.isdir(c):
+            return c
+    return None
+
+
+class ProfileActions:
+    """Reads the active OpenDeck profile for the Pico device (hp-pico)."""
+
+    def __init__(self):
+        self.dir = find_profiles_dir()
+        self.signature = None
+        self.actions = {}
+        self.selected = None
+        if self.dir is None:
+            log("OpenDeck profiles dir not found; using image colours only")
+
+    def _selected_profile(self):
+        try:
+            with open(os.path.join(self.dir, "hp-pico.json")) as f:
+                return json.load(f).get("selected_profile") or "Default"
+        except Exception:
+            return "Default"
+
+    def refresh(self):
+        if not self.dir:
+            return False
+        selected = self._selected_profile()
+        path = os.path.join(self.dir, "hp-pico", selected + ".json")
+        try:
+            st = os.stat(path)
+            sig = (selected, path, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = (selected, path, None, None)
+        if sig == self.signature:
+            return False
+        actions = {}
+        if sig[2] is not None:
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+            except Exception:
+                return False
+            for i, slot in enumerate((data.get("keys") or [])[:NUM_KEYS]):
+                if not slot:
+                    continue
+                action = slot.get("action") or {}
+                states = slot.get("states") or []
+                try:
+                    idx = int(slot.get("current_state") or 0)
+                except (TypeError, ValueError):
+                    idx = 0
+                state = states[idx] if 0 <= idx < len(states) else (states[0] if states else {})
+                info = {
+                    "name": action.get("name") or "",
+                    "plugin": action.get("plugin") or "",
+                    "uuid": action.get("uuid") or "",
+                    "background": state.get("background_colour") or "#000000",
+                    "child_uuid": "",
+                    "child_name": "",
+                    "child_plugin": "",
+                }
+                children = slot.get("children") or []
+                if children and action.get("uuid") == "opendeck.toggleaction":
+                    child = children[min(idx, len(children) - 1)] or {}
+                    child_action = child.get("action") or {}
+                    info["child_uuid"] = child_action.get("uuid") or ""
+                    info["child_name"] = child_action.get("name") or ""
+                    info["child_plugin"] = child_action.get("plugin") or ""
+                actions[i] = info
+        self.signature = sig
+        if actions == self.actions:
+            return False
+        self.actions = actions
+        self.selected = selected
+        return True
+
+    def summary(self):
+        parts = []
+        for i in sorted(self.actions):
+            info = self.actions[i]
+            name = info.get("child_name") or info.get("name") or "?"
+            parts.append("%d:%s" % (i, name))
+        return ", ".join(parts) if parts else "no assigned keys"
+
+    def color_for(self, key, image_color):
+        info = self.actions.get(key)
+        if info:
+            bg = parse_hex_color(info.get("background"))
+            if bg and max(bg) > 12:
+                return bg
+            if image_color and is_saturated(image_color):
+                return brighten(image_color)
+            return action_color(info)
+        if image_color and max(image_color) > 12:
+            return brighten(image_color) if is_saturated(image_color) else image_color
         return (0, 0, 0)
 
 
@@ -202,6 +384,9 @@ class PadLink(threading.Thread):
         self.ser = None
         self.port = None
         self.leds = [(0, 0, 0)] * NUM_KEYS
+        self.images = {}
+        self.image_colors = {}
+        self.profile = ProfileActions()
         self.brightness = 0.6
         self.last_open_log = 0.0
 
@@ -279,8 +464,46 @@ class PadLink(threading.Thread):
         for v, c in enumerate(leds):
             self._write("L %d %d %d %d" % (v, c[0], c[1], c[2]))
 
+    def set_image(self, v, image):
+        if not (0 <= v < NUM_KEYS):
+            return
+        img_color = average_image_color(image) if image else (0, 0, 0)
+        with self.lock:
+            if image:
+                self.images[v] = image
+                self.image_colors[v] = img_color
+            else:
+                self.images.pop(v, None)
+                self.image_colors.pop(v, None)
+        if self.profile.refresh():
+            log("profile %s: %s" % (self.profile.selected or "?", self.profile.summary()))
+        self.set_led(v, self.profile.color_for(v, img_color))
+
+    def clear(self):
+        with self.lock:
+            self.images = {}
+            self.image_colors = {}
+        self.set_all((0, 0, 0))
+
+    def repaint(self):
+        self.profile.refresh()
+        with self.lock:
+            colors = dict(self.image_colors)
+        for v in range(NUM_KEYS):
+            self.set_led(v, self.profile.color_for(v, colors.get(v, (0, 0, 0))))
+
+    def watch_profile(self):
+        while not STOP.is_set():
+            time.sleep(0.5)
+            try:
+                if self.profile.refresh():
+                    log("profile %s: %s" % (self.profile.selected or "?", self.profile.summary()))
+                    self.repaint()
+            except Exception as e:
+                log("profile watch failed: %s" % e)
+
     def set_brightness(self, pct):
-        value = max(0.0, min(1.0, float(pct) / 100.0))
+        value = max(0.05, min(1.0, float(pct) / 100.0))
         self.brightness = value
         self._write("B %.3f" % value)
 
@@ -392,6 +615,7 @@ def main():
         log("registered device %s (%dx%d)" % (DEVICE_ID, DEVICE_ROWS, DEVICE_COLS))
 
         link.start()
+        threading.Thread(target=link.watch_profile, name="pico-profile", daemon=True).start()
 
         while not STOP.is_set():
             msg = ws.recv_text()
@@ -411,7 +635,7 @@ def main():
                 pos = event.get("position")
                 image = event.get("image")
                 if pos is None:
-                    link.set_all((0, 0, 0))
+                    link.clear()
                     continue
                 try:
                     v = int(pos)
@@ -419,7 +643,7 @@ def main():
                     continue
                 if not (0 <= v < NUM_KEYS):
                     continue
-                link.set_led(v, average_image_color(image) if image else (0, 0, 0))
+                link.set_image(v, image)
             elif ev == "setBrightness":
                 if event.get("device") != DEVICE_ID:
                     continue

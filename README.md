@@ -210,12 +210,22 @@ flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
 ```
 
 The plugin runs `bin/pico-pad-host.py` on the host (via `flatpak-spawn --host`)
-and owns `/dev/ttyACM0` directly — no daemon. It sends OpenDeck key images as
-averaged RGB colours to the LEDs, maps OpenDeck brightness to the pad, and
-forwards Pico key presses as OpenDeck `keyDown`/`keyUp`. The profile starts
-blank so you can drag any OpenDeck action onto the 16 keys. To go back to the
-Herdr layers instead, stop OpenDeck, remove/disable this plugin, and
-`systemctl --user enable --now herdr-pad`. Plugin logs:
+and owns `/dev/ttyACM0` directly — no daemon. It maps OpenDeck brightness to
+the pad and forwards Pico key presses as OpenDeck `keyDown`/`keyUp`. LEDs are
+colour-coded per key so you can tell buttons apart:
+
+1. A non-black action `background_colour` set in OpenDeck is used directly
+   (set it on the action state in OpenDeck to pick an exact LED colour).
+2. Otherwise a saturated colour from the rendered key image is used.
+3. Otherwise the action gets a stable colour: Switch Profile = violet, Toggle
+   Action = orange (or the active child action's colour), Multi Action =
+   yellow, Device Brightness = warm white, Simulate Input = teal, Run Command
+   = green, Open URL = blue, Home Assistant = amber, opencodeusage = pink,
+   herdr = cyan; unknown actions hash to a stable hue.
+
+The profile starts blank so you can drag any OpenDeck action onto the 16 keys.
+To go back to the Herdr layers instead, stop OpenDeck, remove/disable this
+plugin, and `systemctl --user enable --now herdr-pad`. Plugin logs:
 `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`.
 
 ## Troubleshooting
@@ -229,5 +239,9 @@ Herdr layers instead, stop OpenDeck, remove/disable this plugin, and
   (`hc integration install opencode`, etc.) so it reports `status`.
 - **Pad shows rainbow while daemon is running**: no heartbeat reached the Pico
   for 5 s — check `journalctl --user -u herdr-pad`.
+- **OpenDeck says no Pico serial port**: check `lsusb | grep 2e8a`. If it shows
+  `2e8a:0003 Raspberry Pi RP2 Boot`, the board is in BOOTSEL mode — unplug and
+  replug it without holding BOOTSEL so MicroPython boots (`2e8a:0005`,
+  `/dev/ttyACM0`). Also check OpenDeck's brightness slider is above 0.
 - **Port permission errors**: add your user to `dialout` (see
   `setup-system.sh`) and log out/in.

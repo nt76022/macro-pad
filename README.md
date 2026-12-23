@@ -63,7 +63,7 @@ Host → Pico:
 ```
 L <vis> <r> <g> <b>   set LED for visual key 0-15 (0-255)
 S <1|2>               active layer (key 16 rainbow direction)
-A <0|1>               key 16 rainbow animation on (1) / host-controlled (0)
+A <0|1> [key]         rainbow animation on <key> (default 16) / host-controlled (0)
 B <brightness>        global brightness 0.0-1.0
 H                     heartbeat (keeps host mode alive)
 R                     leave host mode (back to rainbow)
@@ -212,7 +212,12 @@ running, `herdr_pad.py` switches to external-control mode: Pico key presses
 become OpenDeck `keyDown`/`keyUp` events, OpenDeck's rendered key images are
 averaged to RGB colours on the Pico LEDs, and OpenDeck's brightness slider sets
 the pad brightness. Closing OpenDeck (or 5 s of silence) returns the daemon to
-the Herdr layers automatically. Plugin logs:
+the Herdr layers automatically.
+
+While OpenDeck is active, one key keeps the Pico rainbow animation (and ignores
+OpenDeck LED updates) so it can serve as the change-layer / Switch Profile key:
+set `"opendeck": {"rainbow_key": 14}` in `host/config.json` (use `-1` to let
+OpenDeck control all 16 LEDs; in Herdr mode the rainbow stays on key 16). Plugin logs:
 `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`.
 
 ## Troubleshooting

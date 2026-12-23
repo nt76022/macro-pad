@@ -105,6 +105,11 @@ DEFAULT_CONFIG = {
         "13": {"label": "Scene",  "cmd": "", "color": [150, 90, 0]},
         "14": {"label": "Media",  "cmd": "", "color": [150, 90, 0]},
     },
+    # While OpenDeck is in control, this key keeps the Pico rainbow animation
+    # (use -1 to let OpenDeck control every key's LED).
+    "opendeck": {
+        "rainbow_key": 14,
+    },
 }
 
 # Layer 2 fixed keys (0-5 are agent slots, 15 is the layer key).
@@ -259,10 +264,27 @@ def load_config():
     except Exception as e:
         print("[pad] config.json invalid (%s), using defaults" % e, flush=True)
         return cfg
-    for section in ("macros", "smart_home"):
+    for section in ("macros", "smart_home", "opendeck"):
         if isinstance(data.get(section), dict):
             cfg[section].update(data[section])
     return cfg
+
+
+def opendeck_rainbow_key(cfg):
+    """Key index that keeps the Pico rainbow while OpenDeck is active (-1 = none)."""
+    try:
+        v = int(cfg.get("opendeck", {}).get("rainbow_key", 14))
+    except (TypeError, ValueError):
+        v = 14
+    return v if 0 <= v < NUM_KEYS else None
+
+
+def anim_cmd(ext_active, cfg):
+    """Serial command telling the Pico which key runs the rainbow animation."""
+    if ext_active:
+        v = opendeck_rainbow_key(cfg)
+        return ("A 1 %d\n" % v) if v is not None else "A 0\n"
+    return "A 1 %d\n" % LAYER_KEY
 
 
 def run_entry(entry, dry=False):
@@ -650,7 +672,7 @@ def main():
                         with state_lock:
                             ext_now = ext_state["active"]
                         ser.write(("S %d\n" % layer).encode())
-                        ser.write(("A %d\n" % (0 if ext_now else 1)).encode())
+                        ser.write(anim_cmd(ext_now, cfg).encode())
                         leds = {v: None for v in range(NUM_KEYS)}  # force full resend
                         last_poll = 0.0
                         last_beat = 0.0
@@ -682,7 +704,7 @@ def main():
                     leds = {v: None for v in range(NUM_KEYS)}
                     last_poll = 0.0
                     try:
-                        ser.write(("A %d\n" % (0 if ext_active else 1)).encode())
+                        ser.write(anim_cmd(ext_active, cfg).encode())
                     except Exception:
                         pass
                     print("[pad] external control %s" % ("active" if ext_active else "released"), flush=True)
@@ -719,9 +741,10 @@ def main():
                             brightness = value
                             ser.write(("B %.3f\n" % value).encode())
                         elif kind == "ext_leds":
+                            rainbow_v = opendeck_rainbow_key(cfg) if ext_active else None
                             for k, rgb in data.get("leds", {}).items():
                                 v = int(k)
-                                if not (0 <= v < NUM_KEYS):
+                                if not (0 <= v < NUM_KEYS) or v == rainbow_v:
                                     continue
                                 rgb = tuple(max(0, min(255, int(x))) for x in rgb)
                                 ser.write(("L %d %d %d %d\n" % (v, rgb[0], rgb[1], rgb[2])).encode())
@@ -746,6 +769,10 @@ def main():
                     if not ext_active:
                         leds = {v: None for v in range(NUM_KEYS)}
                         last_poll = 0.0
+                    try:
+                        ser.write(anim_cmd(ext_active, cfg).encode())
+                    except Exception:
+                        pass
                     publish(True, port_name, layer, brightness, agents, cfg)
                     print("[pad] config.json reloaded", flush=True)
 
@@ -757,7 +784,7 @@ def main():
                     text = line.decode(errors="replace").strip()
                     if text == "READY":
                         ser.write(("S %d\n" % layer).encode())
-                        ser.write(("A %d\n" % (0 if ext_active else 1)).encode())
+                        ser.write(anim_cmd(ext_active, cfg).encode())
                         leds = {v: None for v in range(NUM_KEYS)}
                         last_poll = 0.0
                     elif text.startswith("K "):

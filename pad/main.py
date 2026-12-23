@@ -8,7 +8,8 @@
 #   L <vis> <r> <g> <b>   set LED for visual key 0-15 (r,g,b 0-255)
 #   S <1|2>               active layer (key 16 rainbow runs forwards on 1,
 #                         backwards on 2)
-#   A <0|1>               key 16 animation: 1 = rainbow (default), 0 = host LED
+#   A <0|1> [key]         rainbow animation on <key> (default 15) when 1;
+#                         0 = host controls that LED
 #   B <brightness>        global brightness 0.0-1.0
 #   H                     heartbeat (keeps host mode alive)
 #   R                     leave host mode (back to rainbow)
@@ -61,6 +62,7 @@ leds = [(0, 0, 0)] * NUM      # visual index -> (r, g, b)
 host_active = False
 layer = 1
 layer_anim = True
+anim_key = NUM - 1
 last_host = time.ticks_ms()
 last_anim = 0
 held = 0
@@ -105,7 +107,7 @@ while True:
                             leds[v] = (int(parts[2]), int(parts[3]), int(parts[4]))
                             last_host = now
                             host_active = True
-                            if v != NUM - 1 or not layer_anim:
+                            if v != anim_key or not layer_anim:
                                 show()
                     elif cmd == 'S' and len(parts) >= 2:
                         layer = 2 if int(parts[1]) == 2 else 1
@@ -113,10 +115,17 @@ while True:
                         host_active = True
                     elif cmd == 'A' and len(parts) >= 2:
                         layer_anim = int(parts[1]) != 0
+                        if len(parts) >= 3:
+                            try:
+                                nv = int(parts[2])
+                            except ValueError:
+                                nv = anim_key
+                            if 0 <= nv < NUM and nv != anim_key:
+                                leds[anim_key] = (0, 0, 0)
+                                anim_key = nv
                         last_host = now
                         host_active = True
-                        if not layer_anim:
-                            show()
+                        show()
                     elif cmd == 'B' and len(parts) >= 2:
                         keypad.set_brightness(float(parts[1]))
                         last_host = now
@@ -139,7 +148,7 @@ while True:
             hue = (now % RAINBOW_MS) / RAINBOW_MS
             if layer == 2:
                 hue = 1.0 - hue
-            v = NUM - 1
+            v = anim_key
             leds[v] = hsv_to_rgb(hue, 1.0, 1.0 if states & (1 << phys(v)) else 0.55)
             show()
     # --- fall back to the standalone rainbow when no host is talking ---

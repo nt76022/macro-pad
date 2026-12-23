@@ -41,7 +41,9 @@ the Herdr "pico" mod can display and drive the pad:
 """
 
 import argparse
+import base64
 import copy
+import io
 import json
 import os
 import queue
@@ -52,6 +54,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 import serial
 from serial.tools import list_ports
@@ -128,8 +131,90 @@ published = {
     "keys": {},
     "config": CONFIG_PATH,
     "updated_ms": 0,
+    "external": False,
 }
 command_queue = queue.Queue()
+
+# External-control bridge (OpenDeck device plugin): while active the daemon
+# stops painting LEDs / handling keys itself and forwards them instead.
+EXT_TIMEOUT = 5.0
+ext_state = {
+    "active": False,
+    "client": None,
+    "last": 0.0,
+    "seq": 0,
+    "events": [],
+}
+
+
+def ext_attach(client):
+    with state_lock:
+        ext_state["active"] = True
+        ext_state["client"] = client
+        ext_state["last"] = time.monotonic()
+        ext_state["events"] = []
+        published["external"] = True
+        return ext_state["seq"]
+
+
+def ext_detach():
+    with state_lock:
+        was = ext_state["active"]
+        ext_state["active"] = False
+        ext_state["client"] = None
+        published["external"] = False
+        return was
+
+
+def ext_push_event(key, pressed):
+    with state_lock:
+        ext_state["seq"] += 1
+        ext_state["events"].append({
+            "seq": ext_state["seq"],
+            "key": key,
+            "pressed": 1 if pressed else 0,
+        })
+        if len(ext_state["events"]) > 512:
+            del ext_state["events"][:-512]
+        ext_state["last"] = time.monotonic()
+
+
+def ext_poll(after):
+    with state_lock:
+        ext_state["last"] = time.monotonic()
+        events = [e for e in ext_state["events"] if e["seq"] > after]
+        return events, ext_state["seq"], ext_state["active"]
+
+
+def ext_touch():
+    with state_lock:
+        ext_state["last"] = time.monotonic()
+        return ext_state["active"]
+
+
+def average_image_color(data_url):
+    """Decode an OpenDeck key image (data URL) to an RGB LED colour."""
+    try:
+        if not data_url or "," not in data_url:
+            return (0, 0, 0)
+        from PIL import Image
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        im.thumbnail((24, 24))
+        pixels = list(im.getdata())
+        lit = [p for p in pixels if max(p) > 30]
+        use = lit or pixels
+        if not use:
+            return (0, 0, 0)
+        n = len(use)
+        return (
+            sum(p[0] for p in use) // n,
+            sum(p[1] for p in use) // n,
+            sum(p[2] for p in use) // n,
+        )
+    except Exception as e:
+        print("[pad] image decode failed: %s" % e, flush=True)
+        return (0, 0, 0)
 
 
 def find_tool(name):
@@ -382,6 +467,7 @@ def publish(connected, port, layer, brightness, agents, cfg, leds=None):
         "keys": describe_keys(layer, agents, cfg, leds),
         "config": CONFIG_PATH,
         "updated_ms": int(time.time() * 1000),
+        "external": ext_state["active"],
     }
     with state_lock:
         published.update(payload)
@@ -407,14 +493,22 @@ class PadHTTPHandler(BaseHTTPRequestHandler):
             return copy.deepcopy(published)
 
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path in ("/status", "/"):
             self._json(200, self._snapshot())
+        elif path == "/ext/events":
+            try:
+                after = int((parse_qs(parsed.query).get("after") or ["0"])[0])
+            except ValueError:
+                after = 0
+            events, seq, active = ext_poll(after)
+            self._json(200, {"events": events, "seq": seq, "active": active})
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        path = self.path.split("?", 1)[0]
+        path = urlparse(self.path).path
         try:
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -422,7 +516,54 @@ class PadHTTPHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "invalid JSON body"})
             return
 
-        if path == "/layer":
+        # --- OpenDeck / external-control bridge ---
+        if path == "/ext/attach":
+            client = str(body.get("client") or "external")
+            seq = ext_attach(client)
+            print("[pad] external control attached (%s)" % client, flush=True)
+            with state_lock:
+                connected = published["connected"]
+            self._json(200, {"ok": True, "seq": seq, "connected": connected})
+            return
+        if path == "/ext/detach":
+            ext_detach()
+            print("[pad] external control detached", flush=True)
+            self._json(200, {"ok": True, **self._snapshot()})
+            return
+        if path == "/ext/image":
+            if not ext_touch():
+                self._json(409, {"error": "external control not attached"})
+                return
+            leds_map = {}
+            if body.get("all") or "key" not in body:
+                leds_map = {v: [0, 0, 0] for v in range(NUM_KEYS)}
+            else:
+                try:
+                    v = int(body.get("key"))
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "key must be 0..15"})
+                    return
+                if not (0 <= v < NUM_KEYS):
+                    self._json(400, {"error": "key must be 0..15"})
+                    return
+                img = body.get("image")
+                leds_map = {v: list(average_image_color(img)) if img else [0, 0, 0]}
+            kind, data = "ext_leds", {"leds": {str(k): v for k, v in leds_map.items()}}
+        elif path == "/ext/led":
+            if not ext_touch():
+                self._json(409, {"error": "external control not attached"})
+                return
+            try:
+                v = int(body.get("key"))
+                rgb = [int(body.get("r", 0)), int(body.get("g", 0)), int(body.get("b", 0))]
+            except (TypeError, ValueError):
+                self._json(400, {"error": "need key and r/g/b"})
+                return
+            if not (0 <= v < NUM_KEYS):
+                self._json(400, {"error": "key must be 0..15"})
+                return
+            kind, data = "ext_leds", {"leds": {str(v): rgb}}
+        elif path == "/layer":
             kind, data = "layer", body
         elif path == "/press":
             kind, data = "press", body
@@ -490,6 +631,7 @@ def main():
     last_poll = 0.0
     last_beat = 0.0
     last_agents_key = None
+    ext_was_active = False
     cfg = load_config()
     try:
         cfg_mtime = os.path.getmtime(CONFIG_PATH)
@@ -505,7 +647,10 @@ def main():
                         ser = serial.Serial(port, 115200, timeout=0, write_timeout=1)
                         port_name = port
                         print("[pad] connected to %s (layer %d)" % (port, layer), flush=True)
+                        with state_lock:
+                            ext_now = ext_state["active"]
                         ser.write(("S %d\n" % layer).encode())
+                        ser.write(("A %d\n" % (0 if ext_now else 1)).encode())
                         leds = {v: None for v in range(NUM_KEYS)}  # force full resend
                         last_poll = 0.0
                         last_beat = 0.0
@@ -519,6 +664,28 @@ def main():
 
             try:
                 now = time.monotonic()
+
+                # --- external control (OpenDeck plugin) state / timeout ---
+                timed_out = False
+                with state_lock:
+                    ext_active = ext_state["active"]
+                    if ext_active and now - ext_state["last"] > EXT_TIMEOUT:
+                        ext_state["active"] = False
+                        ext_state["client"] = None
+                        published["external"] = False
+                        ext_active = False
+                        timed_out = True
+                if timed_out:
+                    print("[pad] external control timed out, back to Herdr mode", flush=True)
+                if ext_active != ext_was_active:
+                    ext_was_active = ext_active
+                    leds = {v: None for v in range(NUM_KEYS)}
+                    last_poll = 0.0
+                    try:
+                        ser.write(("A %d\n" % (0 if ext_active else 1)).encode())
+                    except Exception:
+                        pass
+                    print("[pad] external control %s" % ("active" if ext_active else "released"), flush=True)
 
                 # --- commands from the local HTTP API / Herdr pico mod ---
                 while True:
@@ -551,6 +718,14 @@ def main():
                             value = max(0.05, min(1.0, float(data.get("value"))))
                             brightness = value
                             ser.write(("B %.3f\n" % value).encode())
+                        elif kind == "ext_leds":
+                            for k, rgb in data.get("leds", {}).items():
+                                v = int(k)
+                                if not (0 <= v < NUM_KEYS):
+                                    continue
+                                rgb = tuple(max(0, min(255, int(x))) for x in rgb)
+                                ser.write(("L %d %d %d %d\n" % (v, rgb[0], rgb[1], rgb[2])).encode())
+                                leds[v] = rgb
                         else:
                             raise ValueError("unknown command")
                         box["ok"] = True
@@ -568,8 +743,9 @@ def main():
                 if m != cfg_mtime:
                     cfg_mtime = m
                     cfg = load_config()
-                    leds = {v: None for v in range(NUM_KEYS)}
-                    last_poll = 0.0
+                    if not ext_active:
+                        leds = {v: None for v in range(NUM_KEYS)}
+                        last_poll = 0.0
                     publish(True, port_name, layer, brightness, agents, cfg)
                     print("[pad] config.json reloaded", flush=True)
 
@@ -581,25 +757,30 @@ def main():
                     text = line.decode(errors="replace").strip()
                     if text == "READY":
                         ser.write(("S %d\n" % layer).encode())
+                        ser.write(("A %d\n" % (0 if ext_active else 1)).encode())
                         leds = {v: None for v in range(NUM_KEYS)}
                         last_poll = 0.0
                     elif text.startswith("K "):
                         parts = text.split()
-                        if len(parts) >= 3 and parts[2] == "1":
+                        if len(parts) >= 3:
                             try:
                                 v = int(parts[1])
+                                pressed = parts[2] == "1"
                             except ValueError:
                                 continue
-                            new_layer = handle_key(v, layer, cfg, dry=args.dry_run, agents=agents)
-                            if new_layer != layer:
-                                layer = new_layer
-                                ser.write(("S %d\n" % layer).encode())
-                                leds = {v: None for v in range(NUM_KEYS)}
-                                last_poll = 0.0
-                                publish(True, port_name, layer, brightness, agents, cfg)
+                            if ext_active:
+                                ext_push_event(v, pressed)
+                            elif pressed:
+                                new_layer = handle_key(v, layer, cfg, dry=args.dry_run, agents=agents)
+                                if new_layer != layer:
+                                    layer = new_layer
+                                    ser.write(("S %d\n" % layer).encode())
+                                    leds = {v: None for v in range(NUM_KEYS)}
+                                    last_poll = 0.0
+                                    publish(True, port_name, layer, brightness, agents, cfg)
 
-                # --- agent state -> LEDs ---
-                if now - last_poll >= args.interval:
+                # --- agent state -> LEDs (paused during external control) ---
+                if not ext_active and now - last_poll >= args.interval:
                     last_poll = now
                     agents = poll_agents()
                     target = build_leds(layer, agents, cfg)

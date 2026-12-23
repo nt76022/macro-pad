@@ -63,6 +63,7 @@ Host → Pico:
 ```
 L <vis> <r> <g> <b>   set LED for visual key 0-15 (0-255)
 S <1|2>               active layer (key 16 rainbow direction)
+A <0|1>               key 16 rainbow animation on (1) / host-controlled (0)
 B <brightness>        global brightness 0.0-1.0
 H                     heartbeat (keeps host mode alive)
 R                     leave host mode (back to rainbow)
@@ -195,6 +196,24 @@ curl -s -X POST -H 'content-type: application/json' -d '{"value":0.6}' http://12
 Open it from Herdr's command palette (**Pico Pad**) or **Alt+Shift+P**.
 Change the port with `HERDR_PAD_HTTP_PORT` or `--http-port`; disable the API
 with `--no-http`.
+
+### 6. OpenDeck device plugin (optional)
+
+The Pico pad can appear in [OpenDeck](https://github.com/nekename/OpenDeck) as
+a 4×4 device so you can assign any OpenDeck action from its UI:
+
+```bash
+opendeck/install.sh          # copies plugin into OpenDeck's plugins/ dir
+flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
+```
+
+OpenDeck shows a **Pico RGB Keypad** device (`hp-pico`). While OpenDeck is
+running, `herdr_pad.py` switches to external-control mode: Pico key presses
+become OpenDeck `keyDown`/`keyUp` events, OpenDeck's rendered key images are
+averaged to RGB colours on the Pico LEDs, and OpenDeck's brightness slider sets
+the pad brightness. Closing OpenDeck (or 5 s of silence) returns the daemon to
+the Herdr layers automatically. Plugin logs:
+`~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`.
 
 ## Troubleshooting
 

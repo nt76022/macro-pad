@@ -8,6 +8,7 @@
 #   L <vis> <r> <g> <b>   set LED for visual key 0-15 (r,g,b 0-255)
 #   S <1|2>               active layer (key 16 rainbow runs forwards on 1,
 #                         backwards on 2)
+#   A <0|1>               key 16 animation: 1 = rainbow (default), 0 = host LED
 #   B <brightness>        global brightness 0.0-1.0
 #   H                     heartbeat (keeps host mode alive)
 #   R                     leave host mode (back to rainbow)
@@ -59,6 +60,7 @@ NUM = keypad.get_num_pads()
 leds = [(0, 0, 0)] * NUM      # visual index -> (r, g, b)
 host_active = False
 layer = 1
+layer_anim = True
 last_host = time.ticks_ms()
 last_anim = 0
 held = 0
@@ -103,12 +105,18 @@ while True:
                             leds[v] = (int(parts[2]), int(parts[3]), int(parts[4]))
                             last_host = now
                             host_active = True
-                            if v != NUM - 1:
+                            if v != NUM - 1 or not layer_anim:
                                 show()
                     elif cmd == 'S' and len(parts) >= 2:
                         layer = 2 if int(parts[1]) == 2 else 1
                         last_host = now
                         host_active = True
+                    elif cmd == 'A' and len(parts) >= 2:
+                        layer_anim = int(parts[1]) != 0
+                        last_host = now
+                        host_active = True
+                        if not layer_anim:
+                            show()
                     elif cmd == 'B' and len(parts) >= 2:
                         keypad.set_brightness(float(parts[1]))
                         last_host = now
@@ -126,7 +134,7 @@ while True:
     if host_active and time.ticks_diff(now, last_host) > HOST_TIMEOUT_MS:
         host_active = False
     if host_active:
-        if time.ticks_diff(now, last_anim) >= 30:
+        if layer_anim and time.ticks_diff(now, last_anim) >= 30:
             last_anim = now
             hue = (now % RAINBOW_MS) / RAINBOW_MS
             if layer == 2:

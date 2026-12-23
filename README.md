@@ -227,11 +227,15 @@ LED colour resolution (per key):
 1. A non-black action `background_colour` set in OpenDeck is used directly
    (right-click → Set colour, or the background colour in the Edit dialog).
 2. Otherwise a saturated colour from the rendered key image is used.
-3. Otherwise the action gets a stable colour: Switch Profile = violet, Toggle
-   Action = orange (or the active child action's colour), Multi Action =
-   yellow, Device Brightness = warm white, Simulate Input = teal, Run Command
-   = green, Open URL = blue, Home Assistant = amber, opencodeusage = pink,
-   herdr = cyan; unknown actions hash to a stable hue.
+3. Otherwise the action gets a stable colour: Toggle Action = orange (or the
+   active child action's colour), Multi Action = yellow, Device Brightness =
+   warm white, Simulate Input = teal, Run Command = green, Open URL = blue,
+   Home Assistant = amber, opencodeusage = pink, herdr = cyan; unknown actions
+   hash to a stable hue.
+
+Any **Switch Profile** key (the layer-switch button) runs the Pico's firmware
+rainbow animation instead of a solid colour — it follows profile switches
+automatically (first Switch Profile key in the active profile).
 
 The profile starts blank so you can drag any OpenDeck action onto the 16 keys.
 To go back to the Herdr layers instead, stop OpenDeck, remove/disable this

@@ -18,6 +18,8 @@ LED colours:
   - Otherwise a saturated colour from the rendered key image is used.
   - Otherwise each action gets a stable colour (curated for common actions,
     hashed hue for the rest), so monochrome icons are still distinguishable.
+  - Switch Profile keys are driven by the Pico's firmware rainbow animation
+    (`A 1 <key>`) so the layer-switch button always stands out.
 """
 
 import base64
@@ -232,6 +234,14 @@ ACTION_COLORS = [
 ]
 
 
+def is_switch_profile(action):
+    ident = " ".join(filter(None, [
+        action.get("uuid"), action.get("name"), action.get("plugin"),
+    ])).lower()
+    return ("switchprofile" in ident or "switch_profile" in ident or
+            "switch profile" in ident)
+
+
 def action_color(info):
     ident = " ".join(filter(None, [
         info.get("uuid"), info.get("name"), info.get("plugin"),
@@ -272,6 +282,7 @@ class ProfileActions:
         self.signature = None
         self.actions = {}
         self.selected = None
+        self.rainbow_key = None
         if self.dir is None:
             log("OpenDeck profiles dir not found; using image colours only")
 
@@ -300,11 +311,14 @@ class ProfileActions:
         if sig == self.signature:
             return False
         actions = {}
+        rainbow_key = None
         if data is not None:
             for i, slot in enumerate((data.get("keys") or [])[:NUM_KEYS]):
                 if not slot:
                     continue
                 action = slot.get("action") or {}
+                if rainbow_key is None and is_switch_profile(action):
+                    rainbow_key = i
                 states = slot.get("states") or []
                 try:
                     idx = int(slot.get("current_state") or 0)
@@ -329,9 +343,10 @@ class ProfileActions:
                     info["child_plugin"] = child_action.get("plugin") or ""
                 actions[i] = info
         self.signature = sig
-        if actions == self.actions:
+        if actions == self.actions and rainbow_key == self.rainbow_key:
             return False
         self.actions = actions
+        self.rainbow_key = rainbow_key
         self.selected = selected
         return True
 
@@ -389,6 +404,8 @@ class PadLink(threading.Thread):
         self.profile = ProfileActions()
         self.brightness = 0.6
         self.last_open_log = 0.0
+        self.anim_key = None
+        self.anim_synced = False
 
     def _write(self, line):
         with self.wlock:
@@ -406,10 +423,25 @@ class PadLink(threading.Thread):
                 self.ser = None
                 return False
 
+    def _sync_animation(self, force=False):
+        """Make the Switch Profile key animate with the firmware rainbow."""
+        key = self.profile.rainbow_key
+        if not force and self.anim_synced and key == self.anim_key:
+            return
+        if key is None:
+            ok = self._write("A 0")
+        else:
+            ok = self._write("A 1 %d" % key)
+        if ok:
+            self.anim_key = key
+            self.anim_synced = True
+
     def _init_pad(self):
-        # Host mode, no firmware rainbow: OpenDeck owns all 16 LEDs.
+        # Host mode; OpenDeck owns the LEDs except the Switch Profile key,
+        # which runs the firmware rainbow animation.
+        self.profile.refresh()
         self._write("S 1")
-        self._write("A 0")
+        self._sync_animation(force=True)
         self._write("B %.3f" % self.brightness)
         with self.lock:
             leds = list(self.leds)
@@ -477,6 +509,7 @@ class PadLink(threading.Thread):
                 self.image_colors.pop(v, None)
         if self.profile.refresh():
             log("profile %s: %s" % (self.profile.selected or "?", self.profile.summary()))
+            self._sync_animation()
         self.set_led(v, self.profile.color_for(v, img_color))
 
     def clear(self):
@@ -487,6 +520,7 @@ class PadLink(threading.Thread):
 
     def repaint(self):
         self.profile.refresh()
+        self._sync_animation()
         with self.lock:
             colors = dict(self.image_colors)
         for v in range(NUM_KEYS):

@@ -12,6 +12,12 @@ fi
 mkdir -p "$DEST"
 rm -rf "$DEST/com.herdr.pico.sdPlugin"
 cp -r "$SRC" "$DEST/"
-chmod +x "$DEST/com.herdr.pico.sdPlugin/bin/pico-pad-plugin"
+rm -rf "$DEST/com.herdr.pico.sdPlugin/bin/__pycache__"
+chmod +x "$DEST/com.herdr.pico.sdPlugin/bin/pico-pad-plugin" \
+         "$DEST/com.herdr.pico.sdPlugin/bin/pico-pad-host.py"
 echo "Installed OpenDeck plugin to $DEST/com.herdr.pico.sdPlugin"
+if systemctl --user is-active --quiet herdr-pad 2>/dev/null; then
+  echo "WARNING: herdr-pad is running and holds /dev/ttyACM0; stop it first:"
+  echo "  systemctl --user disable --now herdr-pad"
+fi
 echo "Restart OpenDeck to load it: flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck"

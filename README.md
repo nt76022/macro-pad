@@ -197,27 +197,25 @@ Open it from Herdr's command palette (**Pico Pad**) or **Alt+Shift+P**.
 Change the port with `HERDR_PAD_HTTP_PORT` or `--http-port`; disable the API
 with `--no-http`.
 
-### 6. OpenDeck device plugin (optional)
+### 6. OpenDeck (primary control)
 
-The Pico pad can appear in [OpenDeck](https://github.com/nekename/OpenDeck) as
-a 4×4 device so you can assign any OpenDeck action from its UI:
+The Pico pad can be controlled entirely through
+[OpenDeck](https://github.com/nekename/OpenDeck), appearing as a 4×4
+**Pico RGB Keypad** device (`hp-pico`):
 
 ```bash
-opendeck/install.sh          # copies plugin into OpenDeck's plugins/ dir
+systemctl --user disable --now herdr-pad   # free /dev/ttyACM0 (OpenDeck-only)
+opendeck/install.sh                        # copy plugin into OpenDeck's plugins/ dir
 flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
 ```
 
-OpenDeck shows a **Pico RGB Keypad** device (`hp-pico`). While OpenDeck is
-running, `herdr_pad.py` switches to external-control mode: Pico key presses
-become OpenDeck `keyDown`/`keyUp` events, OpenDeck's rendered key images are
-averaged to RGB colours on the Pico LEDs, and OpenDeck's brightness slider sets
-the pad brightness. Closing OpenDeck (or 5 s of silence) returns the daemon to
-the Herdr layers automatically.
-
-While OpenDeck is active, one key keeps the Pico rainbow animation (and ignores
-OpenDeck LED updates) so it can serve as the change-layer / Switch Profile key:
-set `"opendeck": {"rainbow_key": 14}` in `host/config.json` (use `-1` to let
-OpenDeck control all 16 LEDs; in Herdr mode the rainbow stays on key 16). Plugin logs:
+The plugin runs `bin/pico-pad-host.py` on the host (via `flatpak-spawn --host`)
+and owns `/dev/ttyACM0` directly — no daemon. It sends OpenDeck key images as
+averaged RGB colours to the LEDs, maps OpenDeck brightness to the pad, and
+forwards Pico key presses as OpenDeck `keyDown`/`keyUp`. The profile starts
+blank so you can drag any OpenDeck action onto the 16 keys. To go back to the
+Herdr layers instead, stop OpenDeck, remove/disable this plugin, and
+`systemctl --user enable --now herdr-pad`. Plugin logs:
 `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`.
 
 ## Troubleshooting

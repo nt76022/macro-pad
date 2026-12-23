@@ -14,8 +14,5 @@
     "12": {"label": "Lights", "cmd": "~/pico/host/ha.sh light.toggle light.living_room", "color": [150, 90, 0]},
     "13": {"label": "Scene",  "cmd": "~/pico/host/ha.sh scene.turn_on scene.movie_night", "color": [150, 90, 0]},
     "14": {"label": "Media",  "cmd": "~/pico/host/ha.sh media_player.media_play_pause media_player.living_room", "color": [150, 90, 0]}
-  },
-  "opendeck": {
-    "rainbow_key": 14
   }
 }

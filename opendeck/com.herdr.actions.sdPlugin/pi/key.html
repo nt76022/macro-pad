@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herdr Send Key</title>
+  <link rel="stylesheet" href="pi.css">
+</head>
+<body class="disconnected">
+  <div class="header"><span class="dot"></span><span>Herdr Send Key</span></div>
+
+  <div class="field">
+    <label for="preset">Preset</label>
+    <select id="preset"></select>
+  </div>
+
+  <div class="field">
+    <label for="label">Label</label>
+    <input id="label" type="text" maxlength="24" placeholder="Auto from key">
+  </div>
+
+  <div class="field">
+    <label for="keys">Key</label>
+    <input id="keys" type="text" spellcheck="false" autocomplete="off" placeholder="ctrl+c">
+  </div>
+
+  <div class="field">
+    <label for="color">Key colour</label>
+    <input id="color" type="color" value="#00b4ff">
+  </div>
+
+  <p class="hint">
+    Pressing the key runs <code>herdr-app do terminal.send_key --keys &lt;key&gt;</code>
+    on the focused Herdr terminal. Use keys.json syntax such as <code>enter</code>,
+    <code>esc</code>, <code>ctrl+c</code> or <code>shift+tab</code>.
+  </p>
+  <span class="chip">com.herdr.actions.key</span>
+
+  <script src="pi.js"></script>
+  <script>
+    const PRESETS = [
+      { id: "enter", name: "Enter (Accept)", keys: "enter", label: "Accept", color: "#00c46a" },
+      { id: "esc", name: "Esc (Reject)", keys: "esc", label: "Reject", color: "#ff6b6b" },
+      { id: "ctrl-c", name: "Ctrl+C (Stop)", keys: "ctrl+c", label: "Stop", color: "#ff9f43" },
+      { id: "ctrl-s", name: "Ctrl+S (Save)", keys: "ctrl+s", label: "Save", color: "#00b4ff" },
+      { id: "ctrl-z", name: "Ctrl+Z (Undo)", keys: "ctrl+z", label: "Undo", color: "#00b4ff" },
+      { id: "ctrl-l", name: "Ctrl+L (Clear)", keys: "ctrl+l", label: "Clear", color: "#00b4ff" },
+      { id: "tab", name: "Tab", keys: "tab", label: "Tab", color: "#8b5cf6" },
+      { id: "shift-tab", name: "Shift+Tab", keys: "shift+tab", label: "Backtab", color: "#8b5cf6" },
+      { id: "ctrl-a", name: "Ctrl+A (Select all)", keys: "ctrl+a", label: "Select All", color: "#00b4ff" },
+      { id: "up", name: "Up arrow", keys: "up", label: "Up", color: "#64748b" },
+      { id: "down", name: "Down arrow", keys: "down", label: "Down", color: "#64748b" },
+      { id: "ctrl-b", name: "Ctrl+B", keys: "ctrl+b", label: "Ctrl+B", color: "#64748b" },
+      { id: "custom", name: "Custom…", custom: true },
+    ];
+
+    const presetEl = document.getElementById("preset");
+    const labelEl = document.getElementById("label");
+    const keysEl = document.getElementById("keys");
+    const colorEl = document.getElementById("color");
+
+    for (const preset of PRESETS) {
+      const option = document.createElement("option");
+      option.value = preset.id;
+      option.textContent = preset.name;
+      presetEl.appendChild(option);
+    }
+
+    let pushSettings = null;
+
+    function syncPreset(keys) {
+      const match = PRESETS.find((p) => !p.custom && p.keys === keys);
+      presetEl.value = match ? match.id : "custom";
+    }
+
+    function update() {
+      if (!pushSettings) return;
+      const keys = keysEl.value.trim();
+      if (!keys) {
+        keysEl.classList.add("invalid");
+        return;
+      }
+      keysEl.classList.remove("invalid");
+      syncPreset(keys);
+      pushSettings({
+        keys: keys,
+        label: labelEl.value.trim(),
+        color: colorValue(colorEl.value, "#00b4ff"),
+      });
+    }
+
+    function applyPreset(id) {
+      const preset = PRESETS.find((p) => p.id === id);
+      if (!preset || preset.custom) return;
+      keysEl.value = preset.keys;
+      labelEl.value = preset.label;
+      colorEl.value = preset.color;
+      keysEl.classList.remove("invalid");
+      update();
+    }
+
+    presetEl.addEventListener("change", () => applyPreset(presetEl.value));
+    keysEl.addEventListener("input", update);
+    labelEl.addEventListener("input", update);
+    colorEl.addEventListener("input", update);
+
+    function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, rawActionInfo) {
+      openPI(port, uuid, registerEvent, rawActionInfo, (_actionInfo, settings, push) => {
+        pushSettings = push;
+        const current = Object.assign(
+          { keys: "enter", label: "", color: "#00b4ff" },
+          settings
+        );
+        keysEl.value = current.keys || "enter";
+        labelEl.value = current.label || "";
+        colorEl.value = colorValue(current.color, "#00b4ff");
+        keysEl.classList.remove("invalid");
+        syncPreset(keysEl.value.trim());
+      });
+    }
+  </script>
+</body>
+</html>

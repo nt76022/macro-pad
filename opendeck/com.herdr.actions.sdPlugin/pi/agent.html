@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herdr Agent</title>
+  <link rel="stylesheet" href="pi.css">
+</head>
+<body class="disconnected">
+  <div class="header"><span class="dot"></span><span>Herdr Agent</span></div>
+  <div class="field">
+    <label for="index">Agent slot</label>
+    <input id="index" type="number" min="1" max="99" step="1" value="1" inputmode="numeric">
+  </div>
+  <div class="field">
+    <label for="label">Label override</label>
+    <input id="label" type="text" maxlength="14" placeholder="Auto (A1, A2, …)">
+  </div>
+  <p class="hint">
+    Slot 1 is the first agent in Herdr's navigation order. Pressing the key runs
+    <code>agent.select</code>. The key colour follows the live state from
+    <code>hc ls</code>: white idle, blue working, amber needs input, green done,
+    red error.
+  </p>
+  <script src="pi.js"></script>
+  <script>
+    let pushSettings = null;
+
+    function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, rawActionInfo) {
+      openPI(port, uuid, registerEvent, rawActionInfo, (_actionInfo, settings, push) => {
+        pushSettings = push;
+        const indexEl = document.getElementById("index");
+        const labelEl = document.getElementById("label");
+
+        const current = Object.assign({ index: 1, label: "" }, settings);
+        indexEl.value = Number(current.index) || 1;
+        labelEl.value = current.label || "";
+
+        const update = () => {
+          if (!pushSettings) return;
+          let index = parseInt(indexEl.value, 10);
+          if (!Number.isFinite(index) || index < 1) index = 1;
+          if (index > 99) index = 99;
+          pushSettings({ index: index, label: labelEl.value.trim() });
+        };
+
+        indexEl.addEventListener("input", update);
+        indexEl.addEventListener("change", () => {
+          let index = parseInt(indexEl.value, 10);
+          if (!Number.isFinite(index) || index < 1) index = 1;
+          if (index > 99) index = 99;
+          indexEl.value = String(index);
+          update();
+        });
+        labelEl.addEventListener("input", update);
+      });
+    }
+  </script>
+</body>
+</html>

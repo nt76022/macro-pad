@@ -1,261 +1,181 @@
-# Herdr Macro Pad
+# Pico RGB Keypad Macro Pad for OpenDeck
 
-A Raspberry Pi Pico W + [Pimoroni RGB Keypad Base](https://shop.pimoroni.com/products/pimoroni-rgb-keypad-base)
-turned into a Codex-Micro-style controller for Herdr.
-The pad shows live AI-agent state on its LEDs and drives Herdr actions, dev
-shortcuts, macros and Home Assistant scenes from 16 keys across two layers.
+A 4×4 macro pad built from a **Raspberry Pi Pico W** and a **Pimoroni RGB
+Keypad Base**, controlled entirely through
+[OpenDeck](https://github.com/nekename/OpenDeck). OpenDeck draws the buttons,
+owns the LED colours, and talks to the Pico directly over USB serial — no
+background daemon.
 
+The repo contains:
+
+- `pad/main.py` — Pico firmware (Pimoroni MicroPython 1.29.0-2, `picokeypad`).
+- `opendeck/com.herdr.pico.sdPlugin/` — OpenDeck device plugin that registers
+  the pad as a 4×4 device (`hp-pico`) and drives it over serial.
+- `opendeck/com.herdr.actions.sdPlugin/` — extra OpenDeck actions for Herdr
+  (**Agent**, **Command**, **Send Key**).
+- `opendeck/opendeck-patch/` — patches and build notes for the OpenDeck build
+  that adds **right-click → Set colour**.
+- `opendeck/install.sh` — installs both OpenDeck plugins.
+- `setup-system.sh`, `99-raspberry-pi-pico.rules`, `flash.sh` — optional Linux
+  setup helpers for permissions and flashing MicroPython.
+
+## Hardware
+
+- Raspberry Pi Pico W running Pimoroni MicroPython 1.29.0-2 (the build with
+  `picokeypad`).
+- Pimoroni RGB Keypad Base (16 keys, APA102 LEDs).
+- Board orientation: Pico/USB connector on the left, so `ROTATION = 270` in
+  `pad/main.py`. Visual keys are numbered row-major, left to right, top to
+  bottom:
+
+  ```
+   0   1   2   3
+   4   5   6   7
+   8   9  10  11
+  12  13  14  15
+  ```
+
+## Install
+
+### 1. Pico firmware
+
+Flash Pimoroni MicroPython 1.29.0-2, then copy the pad firmware:
+
+```bash
+mpremote cp pad/main.py :main.py
+mpremote reset
 ```
- [A1] [A2] [A3] [A4]      Layer 1 (home)
- [M1] [M2] [M3] [M4]      agents 1-4 · 8 macros · 3 smart-home keys
- [M5] [M6] [M7] [M8]
- [SH1][SH2][SH3][LAYER]   key 16 switches layers (rainbow, direction = layer)
+
+The firmware talks to the host over `/dev/ttyACM0` at 115200 baud. If nothing
+is talking to it for 5 seconds it falls back to the standalone rainbow demo.
+
+### 2. OpenDeck plugins
+
+```bash
+opendeck/install.sh
+flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
 ```
 
-## How it works
+`install.sh` copies both plugins into
+`~/.var/app/me.amankhanna.opendeck/config/opendeck/plugins/` (Flatpak) or
+`~/.config/opendeck/plugins/` (native). The plugins run their host-side Python
+with `flatpak-spawn --host`, so they can open the Pico serial port directly.
 
-- **Pico** (`pad/main.py`, installed as `main.py`): scans the 4×4 keypad,
-  sends key events over USB serial and accepts LED colours + layer/heartbeat
-  commands from the host. If the host stops talking for 5 s it falls back to
-  the standalone rainbow demo.
-- **Host daemon** (`host/herdr_pad.py`, `herdr-pad.service`): polls
-  `hc ls --json` for live agents, paints LEDs by state, maps key presses to
-  `herdr-app do ...` commands, runs macros/smart-home commands from
-  `host/config.json`, and serves a small local HTTP API on `127.0.0.1:7317`.
-- **Herdr mod** (`herdr-mod/pico/`): optional native Herdr overlay/sidebar that
-  mirrors the 4×4 pad and lets you click keys, switch layers and change
-  brightness from inside Herdr.
+### 3. Right-click colour picker (patched OpenDeck)
 
-### Key layout
+Stock OpenDeck 2.14.3 only has **Edit / Copy / Delete** on the right-click
+menu. The patched build in `opendeck/opendeck-patch/` adds **Set colour** with
+12 presets, a custom picker, and **Automatic colour**. It is installed as a
+**user Flatpak** with the same app ID (`me.amankhanna.opendeck`), which shadows
+the stock Flathub install and shares the same config/profiles/plugins in
+`~/.var/app/me.amankhanna.opendeck/`.
 
-**Layer 1 — home**
+To rebuild it from upstream OpenDeck v2.14.3, see
+`opendeck/opendeck-patch/README.md`. To return to stock OpenDeck:
 
-| Keys | Function |
-| --- | --- |
-| 1–4 (visual 0–3) | AI agent slots 1–4: LED = state, press = `agent.select --index N` |
-| 5–12 (visual 4–11) | 8 macros from `config.json` (Copy, Paste, Save, Undo, Clear, Enter, Esc, Tab) |
-| 13–15 (visual 12–14) | Smart-home keys (Lights, Scene, Media) via Home Assistant REST |
-| 16 (visual 15) | Layer switch — rainbow forwards on layer 1, backwards on layer 2 |
+```bash
+flatpak uninstall --user me.amankhanna.opendeck
+```
 
-**Layer 2 — dev / Codex Micro style**
+## Using the pad in OpenDeck
 
-| Keys | Function |
-| --- | --- |
-| 1–6 (visual 0–5) | AI agent slots 1–6: LED = state, press = `agent.select --index N` |
-| 7 (visual 6) | Accept — Enter |
-| 8 (visual 7) | Reject — Esc |
-| 9 (visual 8) | Stop — Ctrl+C |
-| 10 (visual 9) | New agent tab (`NEW_AGENT_ARGV`, default `opencode`) |
-| 11 (visual 10) | Command palette |
-| 12 (visual 11) | Search |
-| 13 (visual 12) | Split right |
-| 14 (visual 13) | Split down |
-| 15 (visual 14) | Zoom pane |
-| 16 (visual 15) | Layer switch (rainbow) |
+Drag actions onto the **Pico RGB Keypad** device like any other OpenDeck
+device. Presses on the physical pad become OpenDeck `keyDown`/`keyUp` events.
 
-Agent LED legend: white = idle, blue = working, green = done, amber = blocked /
-needs input, red = error, off = empty slot. Key 16 brightens while held.
+### Button colours
 
-### Serial protocol (Pico ↔ host)
+Right-click any assigned key → **Set colour**:
+
+- Pick one of the preset swatches or use the custom colour input.
+- The colour is written to the action's `background_colour` on all states and
+  saved in the profile immediately.
+- **Automatic colour** resets it to `#000000`, which tells the plugin to choose
+  a colour automatically.
+
+LED colour precedence per key:
+
+1. Non-black `background_colour` set in OpenDeck (right-click → Set colour, or
+   the background colour in the Edit dialog).
+2. A saturated colour from the rendered key image.
+3. A stable colour for the action type: Toggle Action = orange (or the active
+   child action's colour), Multi Action = yellow, Device Brightness = warm
+   white, Simulate Input = teal, Run Command = green, Open URL = blue, Home
+   Assistant = amber, opencodeusage = pink, herdr = cyan; unknown actions hash
+   to a stable hue.
+
+**Layer switch:** any **Switch Profile** action key automatically runs the
+Pico's firmware rainbow animation instead of a solid colour. It follows
+profile changes, moves to the new profile's Switch Profile key, and returns to
+normal host control if a profile has no Switch Profile key.
+
+OpenDeck's device brightness slider maps to the Pico LED brightness (clamped to
+5–100%).
+
+### Herdr Controls actions
+
+`com.herdr.actions.sdPlugin` adds three actions in OpenDeck's **Herdr**
+category (usable on the Pico pad or any other OpenDeck device):
+
+- **Agent** — shows live agent state from `hc ls --json` and runs
+  `herdr-app do agent.select --index N` when pressed. Colours: white idle,
+  blue working, amber needs input, green done, red error, dark empty, dim red
+  when `herdr-core` is unavailable.
+- **Command** — runs `herdr-app do <command> [--arg value ...]`, with presets
+  in the property inspector (Copy, Paste, Search, New Agent, Split Right,
+  Palette, Next Space, …), plus editable command, JSON arguments, label and
+  key colour.
+- **Send Key** — runs `herdr-app do terminal.send_key --keys <key>` with
+  presets for Accept (Enter), Reject (Esc), Stop (Ctrl+C), Save, Undo, Clear,
+  Tab and arrows.
+
+Plugin logs are under
+`~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/`.
+
+## Serial protocol (`pad/main.py`)
 
 Host → Pico:
 
 ```
 L <vis> <r> <g> <b>   set LED for visual key 0-15 (0-255)
-S <1|2>               active layer (key 16 rainbow direction)
-A <0|1> [key]         rainbow animation on <key> (default 16) / host-controlled (0)
+S <1|2>               rainbow direction (1 forward, 2 reverse)
+A <0|1> [key]         rainbow animation on <key> (default 15) when 1;
+                      0 = host controls that LED
 B <brightness>        global brightness 0.0-1.0
-H                     heartbeat (keeps host mode alive)
-R                     leave host mode (back to rainbow)
+H                     heartbeat (keeps host mode alive; sent every 1 s)
+R                     leave host mode (back to standalone rainbow)
 ```
 
-Pico → host:
+Pico → Host:
 
 ```
 READY                 once at boot / after reset
 K <vis> <1|0>         visual key pressed (1) / released (0)
 ```
 
-Visual keys are numbered row-major, left to right, with the Pico/USB connector
-on the left (`ROTATION = 270` in `pad/main.py`):
-
-```
- 0  1  2  3
- 4  5  6  7
- 8  9 10 11
-12 13 14 15
-```
-
-## Setup
-
-### 1. Pico firmware
-
-The Pimoroni RGB Keypad Base needs `picokeypad`, which ships in
-[Pimoroni's MicroPython build](https://github.com/pimoroni/pimoroni-pico/releases)
-(e.g. `picow-v1.29.0-2-pimoroni-micropython.uf2`). Stock MicroPython will
-import-fail on `picokeypad`.
-
-1. Hold **BOOTSEL**, plug the Pico in, release — a `RPI-RP2` drive appears.
-2. Copy the Pimoroni UF2 to that drive; the board reboots into MicroPython.
-3. With the board connected and the daemon stopped (`systemctl --user stop
-   herdr-pad`), install the pad firmware as `main.py`:
-
-   ```bash
-   mpremote cp pad/main.py :main.py
-   mpremote reset
-   ```
-
-If you keep the scripts in `~/pico`, `flash.sh` and `flash-and-restore.sh`
-automate flashing from a `firmware/` directory and restoring `backup/`.
-
-### 2. Host daemon
-
-Requirements on the Linux host: Python 3 with `pyserial`, and the Herdr CLI
-(`herdr-app`, `hc`). Then:
+## Optional system setup
 
 ```bash
-mkdir -p ~/.config/systemd/user
-cp host/herdr-pad.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now herdr-pad
-journalctl --user -u herdr-pad -f
+sudo ./setup-system.sh      # udev rules, dialout group, BOOTSEL mount perms
+./flash.sh /path/to/pimoroni-micropython.uf2   # with the Pico in BOOTSEL mode
 ```
 
-Useful commands:
-
-```bash
-systemctl --user status herdr-pad
-systemctl --user stop herdr-pad      # stop before mpremote / flashing
-systemctl --user start herdr-pad
-```
-
-The daemon auto-detects the Pico W (USB VID `2e8a`, PID `0005`) or takes
-`--port /dev/ttyACM0`. `--dry-run` logs commands instead of running them.
-
-### 3. Configuration
-
-`host/config.json` holds the layer-1 macros and smart-home commands and is
-**hot-reloaded** when saved (no restart needed):
-
-```json
-{
-  "macros": {
-    "4": {"label": "Copy", "action": "terminal.copy", "color": [0, 110, 110]},
-    "6": {"label": "Save", "keys": "ctrl+s", "color": [0, 110, 110]}
-  },
-  "smart_home": {
-    "12": {"label": "Lights", "cmd": "~/pico/host/ha.sh light.toggle light.living_room", "color": [150, 90, 0]}
-  }
-}
-```
-
-Each macro/smart-home entry supports one of:
-
-- `"action"`: arguments for `herdr-app do ...` (e.g. `"terminal.copy"`)
-- `"keys"`: sent via `herdr-app do terminal.send_key --keys <keys>`
-- `"cmd"`: arbitrary shell command, run detached
-
-`NEW_AGENT_ARGV` (default `["opencode"]`) and `STATE_COLORS` live at the top of
-`host/herdr_pad.py`.
-
-### 4. Home Assistant smart-home keys
-
-Keys 13–15 call `host/ha.sh <service> <entity_id> [extra-json]`, which POSTs
-to the Home Assistant REST API. Credentials live in `~/.config/herdr-pad.env`
-(chmod 600), loaded by the systemd unit via `EnvironmentFile=`:
-
-```bash
-HA_URL=http://homeassistant.local:8123
-HA_TOKEN=...        # HA -> Profile -> Security -> Long-lived access tokens
-```
-
-Restart the service after editing the env file. Default bindings:
-
-```json
-"12": {"label": "Lights", "cmd": "~/pico/host/ha.sh light.toggle light.living_room"},
-"13": {"label": "Scene",  "cmd": "~/pico/host/ha.sh scene.turn_on scene.movie_night"},
-"14": {"label": "Media",  "cmd": "~/pico/host/ha.sh media_player.media_play_pause media_player.living_room"}
-```
-
-Edit the entity IDs in `config.json` to match your setup. `ha.sh` logs every
-call to `~/.local/state/herdr-pad/ha.log` (OK/FAIL + HTTP status), so you can
-test it directly from a shell.
-
-### 5. Herdr mod (optional)
-
-Copy `herdr-mod/pico/` to `~/.config/herdr-app/mods/pico/`. It talks to the
-daemon's local HTTP API on `127.0.0.1:7317`:
-
-```bash
-curl -s http://127.0.0.1:7317/status | python3 -m json.tool
-curl -s -X POST -H 'content-type: application/json' -d '{"layer":2}' http://127.0.0.1:7317/layer
-curl -s -X POST -H 'content-type: application/json' -d '{"key":15}'  http://127.0.0.1:7317/press
-curl -s -X POST -H 'content-type: application/json' -d '{"value":0.6}' http://127.0.0.1:7317/brightness
-```
-
-Open it from Herdr's command palette (**Pico Pad**) or **Alt+Shift+P**.
-Change the port with `HERDR_PAD_HTTP_PORT` or `--http-port`; disable the API
-with `--no-http`.
-
-### 6. OpenDeck (primary control)
-
-The Pico pad can be controlled entirely through
-[OpenDeck](https://github.com/nekename/OpenDeck), appearing as a 4×4
-**Pico RGB Keypad** device (`hp-pico`):
-
-```bash
-systemctl --user disable --now herdr-pad   # free /dev/ttyACM0 (OpenDeck-only)
-opendeck/install.sh                        # copy plugin into OpenDeck's plugins/ dir
-flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
-```
-
-The plugin runs `bin/pico-pad-host.py` on the host (via `flatpak-spawn --host`)
-and owns `/dev/ttyACM0` directly — no daemon. It maps OpenDeck brightness to
-the pad and forwards Pico key presses as OpenDeck `keyDown`/`keyUp`.
-
-**Right-click a key → Set colour** to pick the button's LED colour. The patched
-OpenDeck build (installed as a user Flatpak with the same app ID, shadowing the
-stock Flathub build and sharing its config/profiles) adds this item to the
-right-click menu: 12 preset swatches, a custom colour picker, and **Automatic
-colour**. It writes `background_colour` on all states of the key's action via
-OpenDeck's own `set_state` command, so the choice is saved in the profile.
-Sources, patches and rebuild notes are in `opendeck/opendeck-patch/`; to return
-to stock OpenDeck run `flatpak uninstall --user me.amankhanna.opendeck`.
-
-LED colour resolution (per key):
-
-1. A non-black action `background_colour` set in OpenDeck is used directly
-   (right-click → Set colour, or the background colour in the Edit dialog).
-2. Otherwise a saturated colour from the rendered key image is used.
-3. Otherwise the action gets a stable colour: Toggle Action = orange (or the
-   active child action's colour), Multi Action = yellow, Device Brightness =
-   warm white, Simulate Input = teal, Run Command = green, Open URL = blue,
-   Home Assistant = amber, opencodeusage = pink, herdr = cyan; unknown actions
-   hash to a stable hue.
-
-Any **Switch Profile** key (the layer-switch button) runs the Pico's firmware
-rainbow animation instead of a solid colour — it follows profile switches
-automatically (first Switch Profile key in the active profile).
-
-The profile starts blank so you can drag any OpenDeck action onto the 16 keys.
-To go back to the Herdr layers instead, stop OpenDeck, remove/disable this
-plugin, and `systemctl --user enable --now herdr-pad`. Plugin logs:
-`~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`.
+`flash.sh` looks in `firmware/` for UF2 files (excluded from git). The repo
+also keeps the original board files out of git: `backup/`, `firmware/`,
+`wifi.py` and environment files are never committed.
 
 ## Troubleshooting
 
-- **Board in BOOTSEL / no `/dev/ttyACM0`**: the daemon logs
-  `connected: False` in `/status` and retries every second. Re-flash and reset
-  the board; stop `herdr-pad` first so it releases the port.
-- **Keys log `no Herdr window`**: open `herdr-app`; commands work immediately
-  once the window/socket is up.
-- **Agent slots stay white/off**: install the Herdr integration for your agent
-  (`hc integration install opencode`, etc.) so it reports `status`.
-- **Pad shows rainbow while daemon is running**: no heartbeat reached the Pico
-  for 5 s — check `journalctl --user -u herdr-pad`.
-- **OpenDeck says no Pico serial port**: check `lsusb | grep 2e8a`. If it shows
-  `2e8a:0003 Raspberry Pi RP2 Boot`, the board is in BOOTSEL mode — unplug and
-  replug it without holding BOOTSEL so MicroPython boots (`2e8a:0005`,
-  `/dev/ttyACM0`). Also check OpenDeck's brightness slider is above 0.
-- **Port permission errors**: add your user to `dialout` (see
-  `setup-system.sh`) and log out/in.
+- **Pico not detected / no `/dev/ttyACM0`:** run `lsusb | grep 2e8a`. If it
+  shows `2e8a:0003 Raspberry Pi RP2 Boot`, the board is in BOOTSEL mode —
+  unplug and replug it **without** holding BOOTSEL so MicroPython boots
+  (`2e8a:0005`). Check the plugin log for `serial connected: /dev/ttyACM0`.
+- **Serial permission errors:** add your user to `dialout` (`setup-system.sh`)
+  and log out/in.
+- **Lights stay off:** check OpenDeck's brightness slider is above 0 and that
+  the Pico Pad plugin is loaded in OpenDeck.
+- **Colours don't update after editing the profile:** the plugin watches the
+  active profile file by content hash, so changes apply within ~0.5 s; check
+  the plugin log for `profile <name>: ...`.
+- **Plugin logs:**
+  `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/com.herdr.pico.sdPlugin.log`
+  and `.../com.herdr.actions.sdPlugin.log`.

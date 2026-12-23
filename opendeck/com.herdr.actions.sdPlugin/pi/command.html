@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herdr Command</title>
+  <link rel="stylesheet" href="pi.css">
+</head>
+<body class="disconnected">
+  <div class="header"><span class="dot"></span><span>Herdr Command</span></div>
+
+  <div class="field">
+    <label for="preset">Preset</label>
+    <select id="preset"></select>
+  </div>
+
+  <div class="field">
+    <label for="label">Label</label>
+    <input id="label" type="text" maxlength="24" placeholder="Auto from command">
+  </div>
+
+  <div class="field">
+    <label for="command">Herdr command</label>
+    <input id="command" type="text" spellcheck="false" autocomplete="off" placeholder="terminal.copy">
+  </div>
+
+  <div class="field">
+    <label for="args">Arguments (JSON object)</label>
+    <textarea id="args" spellcheck="false" autocomplete="off" placeholder='{"direction":"right"}'></textarea>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div class="row">
+    <div class="field">
+      <label for="color">Key colour</label>
+      <input id="color" type="color" value="#00b4ff">
+    </div>
+  </div>
+
+  <p class="hint">
+    Pressing the key runs <code>herdr-app do &lt;command&gt; --arg value …</code>.
+    Arrays and objects in the arguments object are passed as JSON.
+  </p>
+  <span class="chip">com.herdr.actions.command</span>
+
+  <script src="pi.js"></script>
+  <script>
+    const PRESETS = [
+      { id: "copy", name: "Copy selection", command: "terminal.copy", args: {}, label: "Copy", color: "#00b4ff" },
+      { id: "paste", name: "Paste", command: "terminal.paste", args: {}, label: "Paste", color: "#00b4ff" },
+      { id: "search", name: "Search terminal", command: "terminal.search", args: {}, label: "Search", color: "#00b4ff" },
+      { id: "accept", name: "Accept (Enter)", command: "terminal.send_key", args: { keys: "enter" }, label: "Accept", color: "#00c46a" },
+      { id: "reject", name: "Reject (Esc)", command: "terminal.send_key", args: { keys: "esc" }, label: "Reject", color: "#ff6b6b" },
+      { id: "stop", name: "Stop (Ctrl+C)", command: "terminal.send_key", args: { keys: "ctrl+c" }, label: "Stop", color: "#ff9f43" },
+      { id: "new-agent", name: "New agent tab", command: "tab.new", args: { name: "agent", argv: ["opencode"] }, label: "New Agent", color: "#8b5cf6" },
+      { id: "new-tab", name: "New tab", command: "tab.new", args: {}, label: "New Tab", color: "#8b5cf6" },
+      { id: "next-agent", name: "Next agent", command: "agent.next", args: {}, label: "Next Agent", color: "#00b4ff" },
+      { id: "prev-agent", name: "Previous agent", command: "agent.prev", args: {}, label: "Prev Agent", color: "#00b4ff" },
+      { id: "next-tab", name: "Next tab", command: "tab.next", args: {}, label: "Next Tab", color: "#8b5cf6" },
+      { id: "prev-tab", name: "Previous tab", command: "tab.prev", args: {}, label: "Prev Tab", color: "#8b5cf6" },
+      { id: "split-right", name: "Split right", command: "pane.split", args: { direction: "right" }, label: "Split Right", color: "#14b8a6" },
+      { id: "split-down", name: "Split down", command: "pane.split", args: { direction: "down" }, label: "Split Down", color: "#14b8a6" },
+      { id: "zoom", name: "Zoom pane", command: "pane.zoom", args: {}, label: "Zoom", color: "#14b8a6" },
+      { id: "close-pane", name: "Close pane", command: "pane.close", args: {}, label: "Close Pane", color: "#14b8a6" },
+      { id: "palette", name: "Command palette", command: "app.palette", args: {}, label: "Palette", color: "#a855f7" },
+      { id: "settings", name: "Settings", command: "app.settings", args: {}, label: "Settings", color: "#a855f7" },
+      { id: "next-space", name: "Next space", command: "space.next", args: {}, label: "Next Space", color: "#f59e0b" },
+      { id: "prev-space", name: "Previous space", command: "space.prev", args: {}, label: "Prev Space", color: "#f59e0b" },
+      { id: "new-space", name: "New space", command: "space.new", args: {}, label: "New Space", color: "#f59e0b" },
+      { id: "custom", name: "Custom…", custom: true },
+    ];
+
+    const presetEl = document.getElementById("preset");
+    const labelEl = document.getElementById("label");
+    const commandEl = document.getElementById("command");
+    const argsEl = document.getElementById("args");
+    const colorEl = document.getElementById("color");
+    const errEl = document.getElementById("err");
+
+    for (const preset of PRESETS) {
+      const option = document.createElement("option");
+      option.value = preset.id;
+      option.textContent = preset.name;
+      presetEl.appendChild(option);
+    }
+
+    let pushSettings = null;
+
+    function parseArgs() {
+      const raw = argsEl.value.trim();
+      if (!raw) {
+        argsEl.classList.remove("invalid");
+        errEl.textContent = "";
+        return {};
+      }
+      try {
+        const value = JSON.parse(raw);
+        if (value === null || Array.isArray(value) || typeof value !== "object") {
+          throw new Error("arguments must be a JSON object");
+        }
+        argsEl.classList.remove("invalid");
+        errEl.textContent = "";
+        return value;
+      } catch (error) {
+        argsEl.classList.add("invalid");
+        errEl.textContent = "Invalid JSON: " + error.message;
+        return null;
+      }
+    }
+
+    function syncPreset(command, args) {
+      const match = PRESETS.find((p) => !p.custom && p.command === command && sameJson(p.args, args));
+      presetEl.value = match ? match.id : "custom";
+    }
+
+    function update() {
+      if (!pushSettings) return;
+      const command = commandEl.value.trim();
+      if (!command) {
+        commandEl.classList.add("invalid");
+        errEl.textContent = "Command is required";
+        return;
+      }
+      commandEl.classList.remove("invalid");
+      const args = parseArgs();
+      if (args === null) return;
+      syncPreset(command, args);
+      pushSettings({
+        command: command,
+        args: args,
+        label: labelEl.value.trim(),
+        color: colorValue(colorEl.value, "#00b4ff"),
+      });
+    }
+
+    function applyPreset(id) {
+      const preset = PRESETS.find((p) => p.id === id);
+      if (!preset || preset.custom) return;
+      commandEl.value = preset.command;
+      argsEl.value = JSON.stringify(preset.args, null, 2);
+      labelEl.value = preset.label;
+      colorEl.value = preset.color;
+      argsEl.classList.remove("invalid");
+      errEl.textContent = "";
+      update();
+    }
+
+    presetEl.addEventListener("change", () => applyPreset(presetEl.value));
+    commandEl.addEventListener("input", update);
+    argsEl.addEventListener("input", update);
+    labelEl.addEventListener("input", update);
+    colorEl.addEventListener("input", update);
+
+    function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, rawActionInfo) {
+      openPI(port, uuid, registerEvent, rawActionInfo, (_actionInfo, settings, push) => {
+        pushSettings = push;
+        const current = Object.assign(
+          { command: "terminal.copy", args: {}, label: "", color: "#00b4ff" },
+          settings
+        );
+        let args = current.args;
+        if (typeof args === "string") {
+          try { args = JSON.parse(args); } catch (_) { args = {}; }
+        }
+        if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
+        commandEl.value = current.command || "terminal.copy";
+        argsEl.value = JSON.stringify(args, null, 2);
+        labelEl.value = current.label || "";
+        colorEl.value = colorValue(current.color, "#00b4ff");
+        argsEl.classList.remove("invalid");
+        errEl.textContent = "";
+        syncPreset(commandEl.value.trim(), args);
+      });
+    }
+  </script>
+</body>
+</html>

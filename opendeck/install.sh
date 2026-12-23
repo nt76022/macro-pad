@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the Herdr Pico Pad device plugin into OpenDeck (Flatpak or native).
+# Install the OpenDeck plugins (Pico Pad device + Herdr Controls actions).
 set -euo pipefail
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/com.herdr.pico.sdPlugin"
+BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ -d "$HOME/.var/app/me.amankhanna.opendeck" ]; then
   DEST="$HOME/.var/app/me.amankhanna.opendeck/config/opendeck/plugins"
@@ -10,14 +10,16 @@ else
 fi
 
 mkdir -p "$DEST"
-rm -rf "$DEST/com.herdr.pico.sdPlugin"
-cp -r "$SRC" "$DEST/"
-rm -rf "$DEST/com.herdr.pico.sdPlugin/bin/__pycache__"
-chmod +x "$DEST/com.herdr.pico.sdPlugin/bin/pico-pad-plugin" \
-         "$DEST/com.herdr.pico.sdPlugin/bin/pico-pad-host.py"
-echo "Installed OpenDeck plugin to $DEST/com.herdr.pico.sdPlugin"
-if systemctl --user is-active --quiet herdr-pad 2>/dev/null; then
-  echo "WARNING: herdr-pad is running and holds /dev/ttyACM0; stop it first:"
-  echo "  systemctl --user disable --now herdr-pad"
-fi
-echo "Restart OpenDeck to load it: flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck"
+for SRC in "$BASE"/*.sdPlugin; do
+  [ -d "$SRC" ] || continue
+  NAME="$(basename "$SRC")"
+  rm -rf "$DEST/$NAME"
+  cp -r "$SRC" "$DEST/$NAME"
+  rm -rf "$DEST/$NAME/bin/__pycache__"
+  if [ -d "$DEST/$NAME/bin" ]; then
+    chmod +x "$DEST/$NAME/bin/"* 2>/dev/null || true
+  fi
+  echo "Installed OpenDeck plugin to $DEST/$NAME"
+done
+
+echo "Restart OpenDeck to load plugins: flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck"

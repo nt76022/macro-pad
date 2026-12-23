@@ -1,8 +1,8 @@
-# Pico W + Pimoroni RGB Keypad Base - Herdr macro pad firmware
+# Pico W + Pimoroni RGB Keypad Base - OpenDeck macro pad firmware
 #
-# Talks to host/herdr_pad.py over the USB serial port with a small line
-# protocol.  If the host stops talking for HOST_TIMEOUT_MS the pad falls back
-# to the standalone rainbow demo, so it still works without the daemon.
+# Talks to the OpenDeck Pico Pad plugin over the USB serial port with a small
+# line protocol. If the host stops talking for HOST_TIMEOUT_MS the pad falls
+# back to the standalone rainbow demo.
 #
 # Host -> Pico:
 #   L <vis> <r> <g> <b>   set LED for visual key 0-15 (r,g,b 0-255)

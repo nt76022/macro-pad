@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDeck
+Comment=Use stream controllers
+Exec=opendeck
+Icon=opendeck
+Terminal=false
+Categories=Office;

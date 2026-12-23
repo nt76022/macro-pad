@@ -288,19 +288,19 @@ class ProfileActions:
         selected = self._selected_profile()
         path = os.path.join(self.dir, "hp-pico", selected + ".json")
         try:
-            st = os.stat(path)
-            sig = (selected, path, st.st_mtime_ns, st.st_size)
+            with open(path, "rb") as f:
+                raw = f.read()
+            data = json.loads(raw.decode("utf-8"))
+            sig = (selected, path, hashlib.sha256(raw).digest())
         except OSError:
-            sig = (selected, path, None, None)
+            sig = (selected, path, None)
+            data = None
+        except Exception:
+            return False
         if sig == self.signature:
             return False
         actions = {}
-        if sig[2] is not None:
-            try:
-                with open(path) as f:
-                    data = json.load(f)
-            except Exception:
-                return False
+        if data is not None:
             for i, slot in enumerate((data.get("keys") or [])[:NUM_KEYS]):
                 if not slot:
                     continue

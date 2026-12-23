@@ -211,11 +211,21 @@ flatpak kill me.amankhanna.opendeck && flatpak run me.amankhanna.opendeck
 
 The plugin runs `bin/pico-pad-host.py` on the host (via `flatpak-spawn --host`)
 and owns `/dev/ttyACM0` directly — no daemon. It maps OpenDeck brightness to
-the pad and forwards Pico key presses as OpenDeck `keyDown`/`keyUp`. LEDs are
-colour-coded per key so you can tell buttons apart:
+the pad and forwards Pico key presses as OpenDeck `keyDown`/`keyUp`.
+
+**Right-click a key → Set colour** to pick the button's LED colour. The patched
+OpenDeck build (installed as a user Flatpak with the same app ID, shadowing the
+stock Flathub build and sharing its config/profiles) adds this item to the
+right-click menu: 12 preset swatches, a custom colour picker, and **Automatic
+colour**. It writes `background_colour` on all states of the key's action via
+OpenDeck's own `set_state` command, so the choice is saved in the profile.
+Sources, patches and rebuild notes are in `opendeck/opendeck-patch/`; to return
+to stock OpenDeck run `flatpak uninstall --user me.amankhanna.opendeck`.
+
+LED colour resolution (per key):
 
 1. A non-black action `background_colour` set in OpenDeck is used directly
-   (set it on the action state in OpenDeck to pick an exact LED colour).
+   (right-click → Set colour, or the background colour in the Edit dialog).
 2. Otherwise a saturated colour from the rendered key image is used.
 3. Otherwise the action gets a stable colour: Switch Profile = violet, Toggle
    Action = orange (or the active child action's colour), Multi Action =

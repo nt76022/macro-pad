@@ -1,0 +1,37 @@
+id: me.amankhanna.opendeck
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: opendeck
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=all
+  - --share=ipc
+  - --share=network
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-run/tray-icon:create
+  - --talk-name=org.mpris.MediaPlayer2.*
+rename-icon: opendeck
+rename-desktop-file: opendeck.desktop
+rename-appdata-file: opendeck.metainfo.xml
+modules:
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+  - name: opendeck
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/opendeck/cargo
+    sources:
+      - type: dir
+        path: build-src
+    build-commands:
+      - cd src-tauri && cargo build --release --features custom-protocol --locked --offline
+      - install -Dm755 src-tauri/target/release/opendeck /app/bin/opendeck
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/opendeck.png
+      - install -Dm644 desktop/opendeck.desktop /app/share/applications/opendeck.desktop
+      - install -Dm644 src-tauri/bundle/opendeck.metainfo.xml /app/share/metainfo/opendeck.metainfo.xml
+      - install -d /app/lib/opendeck/plugins
+      - cp -a prebuilt-plugins/com.amansprojects.starterpack.sdPlugin /app/lib/opendeck/plugins/
